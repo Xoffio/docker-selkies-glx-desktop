@@ -27,15 +27,26 @@ export PULSE_SERVER="${PULSE_SERVER:-unix:${PULSE_RUNTIME_PATH:-${XDG_RUNTIME_DI
 
 # Export environment variables required for Selkies
 export GST_DEBUG="${GST_DEBUG:-*:2}"
-export GSTREAMER_PATH=/opt/gstreamer
+# export GSTREAMER_PATH=/opt/gstreamer
+#
+# # Source environment for GStreamer on Rocky9
+# if [ -f /opt/gstreamer/gst-env ]; then
+#     . /opt/gstreamer/gst-env
+# else
+#     echo "GStreamer environment file not found." >&2
+#     return 1
+# fi
 
-# Source environment for GStreamer on Rocky9
-if [ -f /opt/gstreamer/gst-env ]; then
-    . /opt/gstreamer/gst-env
-else
-    echo "GStreamer environment file not found." >&2
-    return 1
+# Use system GStreamer on Rocky 9 (no /opt/gstreamer bundle)
+# The Ubuntu-built /opt/gstreamer bundle is incompatible with Rocky 9's Python 3.9
+if [ -d /opt/gstreamer ] && [ -f /opt/gstreamer/gst-env ]; then
+    echo "WARNING: /opt/gstreamer found but skipping Ubuntu-built bundle on Rocky 9" >&2
 fi
+
+# System GStreamer paths for Rocky 9
+export GST_PLUGIN_SYSTEM_PATH="${GST_PLUGIN_SYSTEM_PATH:-/usr/lib64/gstreamer-1.0}"
+export GI_TYPELIB_PATH="/usr/lib64/girepository-1.0${GI_TYPELIB_PATH:+:${GI_TYPELIB_PATH}}"
+
 
 export SELKIES_ENCODER="${SELKIES_ENCODER:-x264enc}"
 export SELKIES_ENABLE_RESIZE="${SELKIES_ENABLE_RESIZE:-false}"

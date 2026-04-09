@@ -286,6 +286,17 @@ RUN dnf install -y \
         vlc \
     && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* || true
 
+
+# Install NVIDIA drivers and CUDA toolkit (for GPU encoding with NVENC)
+
+# RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
+#   dnf install -y cuda-toolkit-12-2 nvidia-xconfig && \
+#   dnf clean all
+RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
+  dnf install -y cuda-toolkit-12-2 --exclude='nvidia-driver*,libnvidia*,xorg-x11-drv-nvidia*' && \
+  dnf clean all
+
+
 # KDE environment variables
 ENV DESKTOP_SESSION=plasma
 ENV XDG_SESSION_DESKTOP=KDE
@@ -356,7 +367,7 @@ RUN dnf install -y \
     && ARCH="$(uname -m)" \
     && RPM_ARCH="$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')" \
     # Install GStreamer from Selkies release (Ubuntu build, best-effort on Rocky)
-    && (cd /opt && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/gstreamer-selkies_gpl_v${SELKIES_VERSION}_ubuntu22.04_${RPM_ARCH}.tar.gz" | tar -xzf - || echo 'GStreamer Selkies tarball not available for this arch, using system GStreamer') \
+    # && (cd /opt && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/gstreamer-selkies_gpl_v${SELKIES_VERSION}_ubuntu22.04_${RPM_ARCH}.tar.gz" | tar -xzf - || echo 'GStreamer Selkies tarball not available for this arch, using system GStreamer') \
     # Install Selkies Python wheel
     && cd /tmp && curl -O -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" \
     && pip3 install --no-cache-dir --force-reinstall "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" "websockets<14.0" \
@@ -365,13 +376,6 @@ RUN dnf install -y \
     && cd /opt && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies-gstreamer-web_v${SELKIES_VERSION}.tar.gz" | tar -xzf - \
     && rm -rf /tmp/* /var/tmp/*
 
-# RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
-#   dnf install -y cuda-toolkit-12-2 nvidia-xconfig && \
-#   dnf clean all
-
-RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
-  dnf install -y cuda-toolkit-12-2 --exclude='nvidia-driver*,libnvidia*,xorg-x11-drv-nvidia*' && \
-  dnf clean all
 
 # Add custom packages right below this comment, or use FROM in a new container and replace entrypoint.sh or supervisord.conf, and set ENTRYPOINT to /usr/bin/supervisord
 
@@ -389,8 +393,126 @@ RUN dnf install -y \
         gstreamer1-plugins-good \
         gstreamer1-plugins-bad-free \
         gstreamer1-plugins-ugly-free \
+        gstreamer1-plugins-base-devel \
+        libnice \
+        libnice-devel \
+        libnice-gstreamer1 \
     && pip3 install --no-cache-dir pycairo PyGObject \
     && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+# Build gst-python overrides (provides _gi_gst.so and gi/overrides/Gst.py)
+RUN dnf install -y meson ninja-build gstreamer1-devel gstreamer1-plugins-base-devel \
+        python3-devel gobject-introspection-devel python3-gobject-devel \
+        cairo-gobject-devel cairo-devel \
+    && cd /tmp \
+    && GST_VERSION="$(gst-launch-1.0 --version | head -1 | grep -oP '[0-9]+\.[0-9]+\.[0-9]+')" \
+    && echo "Building gst-python ${GST_VERSION}" \
+    && curl -fsSL "https://gstreamer.freedesktop.org/src/gst-python/gst-python-${GST_VERSION}.tar.xz" | tar -xJf - \
+    && cd "gst-python-${GST_VERSION}" \
+    && PKG_CONFIG_PATH="/usr/lib64/pkgconfig:/usr/share/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}" \
+       meson setup builddir \
+         -Dpython=/usr/bin/python3 \
+         --prefix=/usr \
+         --libdir=/usr/lib64 \
+    && ninja -C builddir \
+    && ninja -C builddir install \
+    && cd / && rm -rf /tmp/gst-python-* \
+    && ldconfig \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+
+# Install build dependencies for libnice and gst-plugins-bad
+RUN dnf install -y \
+        cmake flex bison \
+        openssl-devel \
+        json-glib-devel \
+        orc-devel opus-devel libvpx-devel gobject-introspection-devel \
+        glib2-devel gnutls-devel \
+    && (dnf install -y libsrtp2-devel || dnf install -y libsrtp-devel || echo "WARN: no libsrtp-devel") \
+    && (dnf install -y libsoup3-devel || dnf install -y libsoup-devel || echo "WARN: no libsoup-devel") \
+    && (dnf install -y gstreamer1-plugins-bad-free-devel || echo "WARN: no gst-bad-devel") \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+# Build libnice >= 0.1.20 from source (Rocky 9 ships 0.1.19, GStreamer 1.22 needs >= 0.1.20)
+RUN cd /tmp \
+    && NICE_VERSION="0.1.22" \
+    && curl -fsSL "https://libnice.freedesktop.org/releases/libnice-${NICE_VERSION}.tar.gz" | tar -xzf - \
+    && cd "libnice-${NICE_VERSION}" \
+    && meson setup builddir \
+        --prefix=/usr \
+        --libdir=/usr/lib64 \
+        -Dgstreamer=enabled \
+        -Dgtk_doc=disabled \
+        -Dintrospection=disabled \
+        -Dtests=disabled \
+        -Dexamples=disabled \
+    && ninja -C builddir \
+    && ninja -C builddir install \
+    && ldconfig \
+    && cd / && rm -rf /tmp/libnice-* \
+    && pkg-config --modversion nice
+
+# Build WebRTC, DTLS, SRTP, SCTP plugins from gst-plugins-bad source
+# Rocky 9's gstreamer1-plugins-bad-free RPM does not include webrtcbin
+RUN cd /tmp \
+    && GST_VERSION="1.22.12" \
+    && curl -fsSL "https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-${GST_VERSION}.tar.xz" | tar -xJf - \
+    && cd "gst-plugins-bad-${GST_VERSION}" \
+    && meson setup builddir \
+        --prefix=/usr \
+        --libdir=/usr/lib64 \
+        -Dauto_features=disabled \
+        -Dgpl=enabled \
+        -Dwebrtc=enabled \
+        -Ddtls=enabled \
+        -Dsrtp=enabled \
+        -Dsctp=enabled \
+        -Dsctp-internal-usrsctp=enabled \
+        -Dnice=enabled \
+        -Dsdp=enabled \
+        -Drtp=enabled \
+        -Drsync=disabled \
+        -Dintrospection=disabled \
+        -Dnls=disabled \
+        -Dorc=enabled \
+        -Dtests=disabled \
+        -Dexamples=disabled \
+        -Ddoc=disabled \
+    && ninja -C builddir \
+    && ninja -C builddir install \
+    && ldconfig \
+    && cd / && rm -rf /tmp/gst-plugins-bad-* \
+    && gst-inspect-1.0 webrtcbin
+
+
+# Fix NGINX permissions for running as non-root (uid 1000)
+RUN mkdir -p /var/log/nginx /var/lib/nginx/tmp/client_body /var/lib/nginx/tmp/proxy /var/lib/nginx/tmp/fastcgi /var/lib/nginx/tmp/uwsgi /var/lib/nginx/tmp/scgi \
+    && chown -R 1000:1000 /var/log/nginx /var/lib/nginx \
+    && ln -sf /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default \
+    && cat > /etc/nginx/nginx.conf <<'NGINXEOF'
+worker_processes auto;
+pid /tmp/nginx.pid;
+error_log /dev/stderr;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log /dev/stdout;
+    sendfile on;
+    keepalive_timeout 65;
+    client_body_temp_path /var/lib/nginx/tmp/client_body;
+    proxy_temp_path /var/lib/nginx/tmp/proxy;
+    fastcgi_temp_path /var/lib/nginx/tmp/fastcgi;
+    uwsgi_temp_path /var/lib/nginx/tmp/uwsgi;
+    scgi_temp_path /var/lib/nginx/tmp/scgi;
+    include /etc/nginx/conf.d/*.conf;
+    include /etc/nginx/sites-enabled/*;
+}
+NGINXEOF
 
 # Copy scripts and configurations used to start the container with `--chown=1000:1000`
 COPY --chown=1000:1000 entrypoint_rocky.sh /etc/entrypoint.sh
