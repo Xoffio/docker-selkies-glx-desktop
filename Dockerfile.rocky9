@@ -1,0 +1,458 @@
+# Rocky Linux 9 base Dockerfile for Selkies GLX Desktop
+FROM rockylinux:9
+
+ARG TZ=UTC
+ENV TZ=${TZ}
+ENV PASSWD=mypasswd
+
+# Enable CRB (CodeReady Builder) and EPEL, install base system, create user
+# Rocky 9 ships Python 3.9 by default, which satisfies Selkies >= 3.8 requirement.
+RUN dnf install -y epel-release \
+    && /usr/bin/crb enable \
+    && dnf upgrade -y \
+    && dnf install -y --allowerasing \
+        sudo \
+        passwd \
+        dbus \
+        dbus-x11 \
+        systemd \
+        which \
+        coreutils \
+        util-linux \
+        vim-enhanced \
+        nano \
+        tar \
+        gzip \
+        bzip2 \
+        xz \
+        unzip \
+        zip \
+        wget \
+        curl \
+        gnupg2 \
+        openssl \
+        openssl-devel \
+        tzdata \
+        shadow-utils \
+        bash-completion \
+        openssh-clients \
+        fakeroot \
+        fuse \
+        fuse-libs \
+        kmod \
+        cracklib-dicts \
+        hostname \
+        findutils \
+        file \
+        git \
+        gcc \
+        gcc-c++ \
+        make \
+        pkgconfig \
+        bind-utils \
+        jq \
+        python3 \
+        python3-pip \
+        python3-devel \
+        python3-setuptools \
+        python3-wheel \
+        python3-numpy \
+        python3-gobject \
+        htop \
+        less \
+        net-tools \
+        nmap-ncat \
+        # SSL self-signed cert
+        mod_ssl \
+    && ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime \
+    && echo "${TZ}" > /etc/timezone \
+    && dnf install -y glibc-langpack-en \
+    && (localedef -i en_US -f UTF-8 en_US.UTF-8 || true) \
+    # Only use sudo-root for root-owned directory (/dev, /proc, /sys) or user/group permission operations
+    && mv -f /usr/bin/sudo /usr/bin/sudo-root \
+    && ln -snf /usr/bin/fakeroot /usr/bin/sudo \
+    && (groupadd -g 1000 ubuntu || echo 'Failed to add ubuntu group') \
+    && (useradd -ms /bin/bash ubuntu -u 1000 -g 1000 || echo 'Failed to add ubuntu user') \
+    && usermod -aG wheel,audio,cdrom,video ubuntu \
+    && echo "ubuntu ALL=(ALL:ALL) NOPASSWD: ALL" >> /etc/sudoers \
+    && echo "ubuntu:${PASSWD}" | chpasswd \
+    && (chown -R -f -h --no-preserve-root ubuntu:ubuntu / || echo 'Failed to set filesystem ownership in some paths to ubuntu user') \
+    # Preserve setuid/setgid removed by chown
+    && (chmod -f 4755 /usr/bin/chfn /usr/bin/chsh /usr/bin/mount /usr/bin/gpasswd /usr/bin/passwd /usr/bin/newgrp /usr/bin/umount /usr/bin/su /usr/bin/sudo-root /usr/bin/fusermount || echo 'Failed to set chmod setuid for some paths') \
+    && (chmod -f 2755 /var/local /var/mail || echo 'Failed to set chmod setgid for some paths') \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+# Set locales
+ENV LANG="en_US.UTF-8"
+ENV LANGUAGE="en_US:en"
+ENV LC_ALL="en_US.UTF-8"
+
+# NOTE: On Rocky 9 with podman (OCI format), the fakeroot SHELL trick used in
+# the Ubuntu Dockerfile does not work. All package installs are done as root;
+# USER 1000 is set at the end of the Dockerfile.
+
+# Install operating system libraries and packages
+RUN dnf install -y \
+        # Audio
+        alsa-lib \
+        alsa-utils \
+        alsa-plugins-pulseaudio \
+        # CUPS printing
+        cups \
+        cups-filters \
+        cups-pdf \
+        # Compression
+        zstd \
+        p7zip \
+        p7zip-plugins \
+        # Fonts
+        dejavu-sans-fonts \
+        dejavu-sans-mono-fonts \
+        dejavu-serif-fonts \
+        liberation-fonts \
+        google-noto-fonts-common \
+        google-noto-sans-fonts \
+        google-noto-serif-fonts \
+        google-noto-sans-cjk-ttc-fonts \
+        google-noto-emoji-fonts \
+        # Mesa and graphics
+        mesa-dri-drivers \
+        # mesa-vulkan-drivers not available on aarch64 Rocky 9
+        mesa-libGL \
+        mesa-libEGL \
+        mesa-libGLES \
+        mesa-libGLU \
+        glx-utils \
+        libva \
+        libva-utils \
+        libvdpau \
+        vulkan-loader \
+        vulkan-tools \
+        ocl-icd \
+        clinfo \
+        libdrm \
+        # X11 libraries and tools
+        xkeyboard-config \
+        xorg-x11-xauth \
+        xorg-x11-xbitmaps \
+        xdg-user-dirs \
+        xdg-utils \
+        xorg-x11-fonts-Type1 \
+        xorg-x11-fonts-misc \
+        xorg-x11-xinit \
+        libXrandr-devel \
+        xorg-x11-utils \
+        xorg-x11-server-utils \
+        # xorg-x11-apps not available on Rocky 9
+        xorg-x11-drv-wacom \
+        # NVIDIA driver installer dependencies
+        glibc-devel \
+        pciutils-libs \
+        elfutils-libelf-devel \
+        libglvnd-devel \
+        # OpenGL libraries
+        libXau \
+        libxcb \
+        libXext \
+        libX11 \
+        libXv \
+        libXtst \
+        libdrm \
+        libglvnd \
+        libglvnd-egl \
+        libglvnd-gles \
+        libglvnd-glx \
+        libglvnd-opengl \
+        libSM \
+        # NGINX
+        nginx \
+        httpd-tools \
+        # Supervisor
+        supervisor \
+        # coTURN
+        coturn \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* \
+    # Sanitize NGINX config
+    && (sed -i -e 's/\/var\/log\/nginx\/access\.log/\/dev\/stdout/g' -e 's/\/var\/log\/nginx\/error\.log/\/dev\/stderr/g' /etc/nginx/nginx.conf || true) \
+    && (sed -i 's/\/run\/nginx\.pid/\/tmp\/nginx\.pid/g' /etc/nginx/nginx.conf || true) \
+    && (echo "error_log /dev/stderr;" >> /etc/nginx/nginx.conf || true) \
+    # Create NGINX sites-available directory (Rocky does not have it by default)
+    && mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/nginx/conf.d \
+    # Configure OpenCL manually
+    && mkdir -pm755 /etc/OpenCL/vendors && echo "libnvidia-opencl.so.1" > /etc/OpenCL/vendors/nvidia.icd \
+    # Configure Vulkan manually
+    && VULKAN_API_VERSION=$(rpm -q --queryformat '%{VERSION}' vulkan-loader 2>/dev/null || echo "1.3.0") \
+    && mkdir -pm755 /etc/vulkan/icd.d/ && printf '{\n    "file_format_version" : "1.0.0",\n    "ICD": {\n        "library_path": "libGLX_nvidia.so.0",\n        "api_version" : "%s"\n    }\n}\n' "${VULKAN_API_VERSION}" > /etc/vulkan/icd.d/nvidia_icd.json \
+    # Configure EGL manually
+    && mkdir -pm755 /usr/share/glvnd/egl_vendor.d/ && printf '{\n    "file_format_version" : "1.0.0",\n    "ICD": {\n        "library_path": "libEGL_nvidia.so.0"\n    }\n}\n' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json \
+    # NVIDIA library paths
+    && echo "/usr/local/nvidia/lib" >> /etc/ld.so.conf.d/nvidia.conf \
+    && echo "/usr/local/nvidia/lib64" >> /etc/ld.so.conf.d/nvidia.conf
+
+# Install PipeWire and WirePlumber (available on Rocky 9)
+RUN dnf install -y \
+        pipewire \
+        pipewire-alsa \
+        pipewire-jack-audio-connection-kit \
+        pipewire-pulseaudio \
+        pipewire-utils \
+        wireplumber \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+# Expose NVIDIA libraries and paths
+ENV PATH="/usr/local/nvidia/bin${PATH:+:${PATH}}"
+ENV LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/usr/local/nvidia/lib:/usr/local/nvidia/lib64"
+# Make all NVIDIA GPUs visible by default
+ENV NVIDIA_VISIBLE_DEVICES=all
+# All NVIDIA driver capabilities should preferably be used
+ENV NVIDIA_DRIVER_CAPABILITIES=all
+# Disable VSYNC for NVIDIA GPUs
+ENV __GL_SYNC_TO_VBLANK=0
+# Set default DISPLAY environment
+ENV DISPLAY=":20"
+
+# Anything above this line should always be kept the same between docker-selkies-glx-desktop and docker-selkies-egl-desktop
+
+# Default environment variables (default password is "mypasswd")
+ENV DISPLAY_SIZEW=1920
+ENV DISPLAY_SIZEH=1080
+ENV DISPLAY_REFRESH=60
+ENV DISPLAY_DPI=96
+ENV DISPLAY_CDEPTH=24
+ENV VIDEO_PORT=DFP
+ENV SELKIES_ENCODER=nvh264enc
+ENV SELKIES_ENABLE_RESIZE=false
+ENV SELKIES_ENABLE_BASIC_AUTH=true
+
+# Install Xorg and configure Xorg.wrap to allow container use
+RUN dnf install -y \
+        xorg-x11-server-Xorg \
+        xorg-x11-drv-evdev \
+        xorg-x11-drv-fbdev \
+        xorg-x11-drv-libinput \
+        xterm \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* \
+    # Allow any user to start the X server inside a container.
+    # Xorg.wrap on Rocky 9 defaults to "console users only"; this overrides it.
+    # needs_root_rights=yes lets the wrapper grant Xorg root privs when run as uid 1000.
+    && mkdir -p /etc/X11 \
+    && printf 'allowed_users = anybody\nneeds_root_rights = yes\n' > /etc/X11/Xorg.wrap.conf
+
+# Anything below this line should always be kept the same between docker-selkies-glx-desktop and docker-selkies-egl-desktop
+
+# Install KDE Plasma desktop and GUI packages
+RUN dnf install -y \
+        # KDE Plasma
+        plasma-desktop \
+        plasma-workspace \
+        sddm \
+        kwin-x11 \
+        # KDE applications
+        ark \
+        dolphin \
+        gwenview \
+        okular \
+        kcalc \
+        kfind \
+        kinfocenter \
+        konsole \
+        kwrite \
+        spectacle \
+        # Desktop themes
+        breeze-icon-theme \
+        breeze-cursor-theme \
+        breeze-gtk \
+        # Desktop utilities
+        desktop-file-utils \
+        haveged \
+        hunspell \
+        hunspell-en-US \
+        # GTK integration
+        kdialog \
+        # Firefox
+        firefox \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* \
+    # KDE disable screen lock, double-click to open instead of single-click
+    && mkdir -p /etc/xdg \
+    && printf "[Daemon]\nAutolock=false\nLockOnResume=false\n" > /etc/xdg/kscreenlockerrc \
+    && printf "[Compositing]\nEnabled=false\n" > /etc/xdg/kwinrc \
+    && printf "[KDE]\nSingleClick=false\n\n[KDE Action Restrictions]\naction/lock_screen=false\nlogout=false\n\n[General]\nBrowserApplication=firefox.desktop\n" > /etc/xdg/kdeglobals
+
+# Install RPMFusion for VLC and additional multimedia packages
+RUN dnf install -y \
+        https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm \
+        https://mirrors.rpmfusion.org/nonfree/el/rpmfusion-nonfree-release-9.noarch.rpm \
+    && dnf install -y \
+        vlc \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* || true
+
+# KDE environment variables
+ENV DESKTOP_SESSION=plasma
+ENV XDG_SESSION_DESKTOP=KDE
+ENV XDG_CURRENT_DESKTOP=KDE
+ENV XDG_SESSION_TYPE=x11
+ENV KDE_FULL_SESSION=true
+ENV KDE_SESSION_VERSION=5
+ENV KDE_APPLICATIONS_AS_SCOPE=1
+ENV KWIN_COMPOSE=N
+ENV KWIN_EFFECTS_FORCE_ANIMATIONS=0
+ENV KWIN_EXPLICIT_SYNC=0
+ENV KWIN_X11_NO_SYNC_TO_VBLANK=1
+# Use sudoedit to change protected files instead of using sudo on kwrite
+ENV SUDO_EDITOR=kwrite
+# Enable AppImage execution in containers
+ENV APPIMAGE_EXTRACT_AND_RUN=1
+# Set input to fcitx (if available)
+ENV GTK_IM_MODULE=fcitx
+ENV QT_IM_MODULE=fcitx
+ENV XIM=fcitx
+ENV XMODIFIERS="@im=fcitx"
+
+# Install latest Selkies GStreamer build, Python application, and web application
+ARG PIP_BREAK_SYSTEM_PACKAGES=1
+RUN dnf install -y \
+        python3-pip \
+        python3-devel \
+        python3-gobject \
+        python3-setuptools \
+        python3-wheel \
+        libgcrypt \
+        gobject-introspection \
+        glib-networking \
+        glib2 \
+        libgudev \
+        alsa-utils \
+        pulseaudio-libs \
+        opus \
+        libvpx-devel \
+        x264-libs \
+        libdrm \
+        libglvnd \
+        libglvnd-egl \
+        libglvnd-gles \
+        libglvnd-glx \
+        libglvnd-opengl \
+        wayland-protocols-devel \
+        wayland-devel \
+        libwayland-egl \
+        wmctrl \
+        xsel \
+        xdotool \
+        xorg-x11-utils \
+        xorg-x11-server-utils \
+        xorg-x11-server-Xorg \
+        libxcb \
+        libXdamage \
+        libXfixes \
+        libXv \
+        libXtst \
+        libXext \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/* \
+    # Automatically fetch the latest Selkies version and install the components
+    # NOTE: Selkies pre-built GStreamer bundles target Ubuntu; on Rocky 9 we use the system GStreamer
+    # and install the Python selkies_gstreamer wheel. The GStreamer tarball may not work perfectly
+    # on Rocky 9 due to library path differences - this is a known limitation.
+    && SELKIES_VERSION="$(curl -fsSL "https://api.github.com/repos/selkies-project/selkies/releases/latest" | jq -r '.tag_name' | sed 's/[^0-9\.\-]*//g')" \
+    && ARCH="$(uname -m)" \
+    && RPM_ARCH="$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')" \
+    # Install GStreamer from Selkies release (Ubuntu build, best-effort on Rocky)
+    && (cd /opt && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/gstreamer-selkies_gpl_v${SELKIES_VERSION}_ubuntu22.04_${RPM_ARCH}.tar.gz" | tar -xzf - || echo 'GStreamer Selkies tarball not available for this arch, using system GStreamer') \
+    # Install Selkies Python wheel
+    && cd /tmp && curl -O -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" \
+    && pip3 install --no-cache-dir --force-reinstall "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" "websockets<14.0" \
+    && rm -f "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" \
+    # Install Selkies web application
+    && cd /opt && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies-gstreamer-web_v${SELKIES_VERSION}.tar.gz" | tar -xzf - \
+    && rm -rf /tmp/* /var/tmp/*
+
+# RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
+#   dnf install -y cuda-toolkit-12-2 nvidia-xconfig && \
+#   dnf clean all
+
+RUN dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo && \
+  dnf install -y cuda-toolkit-12-2 --exclude='nvidia-driver*,libnvidia*,xorg-x11-drv-nvidia*' && \
+  dnf clean all
+
+# Add custom packages right below this comment, or use FROM in a new container and replace entrypoint.sh or supervisord.conf, and set ENTRYPOINT to /usr/bin/supervisord
+
+RUN echo "allowed_users = anybody" > /etc/X11/Xwrapper.config \
+    && chmod -f 4755 /usr/libexec/Xorg.wrap \
+    && chown -f root:root /etc/X11/Xwrapper.config \
+    || echo 'Some root permission restores failed, continuing'
+
+RUN chown -R 1000:1000 /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/nginx/conf.d
+
+RUN dnf install -y \
+        gstreamer1 \
+        gstreamer1-devel \
+        gstreamer1-plugins-base \
+        gstreamer1-plugins-good \
+        gstreamer1-plugins-bad-free \
+        gstreamer1-plugins-ugly-free \
+    && pip3 install --no-cache-dir pycairo PyGObject \
+    && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
+
+# Copy scripts and configurations used to start the container with `--chown=1000:1000`
+COPY --chown=1000:1000 entrypoint_rocky.sh /etc/entrypoint.sh
+RUN chmod -f 755 /etc/entrypoint.sh
+COPY --chown=1000:1000 selkies-gstreamer-entrypoint_rocky.sh /etc/selkies-gstreamer-entrypoint.sh
+RUN chmod -f 755 /etc/selkies-gstreamer-entrypoint.sh
+COPY --chown=1000:1000 supervisord.conf /etc/supervisord.conf
+RUN chmod -f 755 /etc/supervisord.conf
+
+# Configure coTURN script
+COPY start-turnserver.sh /etc/start-turnserver.sh
+RUN chmod 755 /etc/start-turnserver.sh
+
+# Generate a self-signed SSL certificate (replacement for ssl-cert package)
+RUN mkdir -p /etc/ssl/private \
+    && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+       -keyout /etc/ssl/private/ssl-cert-snakeoil.key \
+       -out /etc/ssl/certs/ssl-cert-snakeoil.pem \
+       -subj '/CN=localhost' \
+    && chmod 644 /etc/ssl/certs/ssl-cert-snakeoil.pem \
+    && chmod 640 /etc/ssl/private/ssl-cert-snakeoil.key \
+    && chown ubuntu:ubuntu /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem || true
+
+USER 0
+# Restore root ownership and correct permissions for all security-sensitive paths that
+# were clobbered by `chown -R ubuntu:ubuntu /` earlier in the build.
+RUN \
+    # sudo binary and plugins - must be root:root, sudoers.so requires uid 0 owner
+    chown -R -f -h --no-preserve-root root:root \
+        /usr/bin/sudo-root \
+        /usr/libexec/sudo \
+        /etc/sudo.conf \
+        /etc/sudoers \
+        /etc/sudoers.d \
+    && chmod -f 4755 /usr/bin/sudo-root \
+    # /etc/shadow must be root:root 000 (or root:shadow 640 on some distros)
+    # chpasswd and passwd cannot open it otherwise
+    && chown -f root:root /etc/shadow /etc/gshadow \
+    && chmod -f 000 /etc/shadow /etc/gshadow \
+    # PAM configuration must be root-owned or authentication stack breaks
+    && chown -R -f root:root /etc/pam.d /usr/lib64/security /usr/libexec/security \
+    # Xorg.wrap setuid bit - required so the wrapper can elevate to root for uid 1000
+    # Without this bit, needs_root_rights=yes in Xorg.wrap.conf has no effect
+    && chmod -f 4755 /usr/libexec/Xorg.wrap \
+    || echo 'Some root permission restores failed, continuing'
+USER 1000
+
+ENV PIPEWIRE_LATENCY="128/48000"
+ENV XDG_RUNTIME_DIR=/tmp/runtime-ubuntu
+ENV PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/tmp}}"
+ENV PULSE_RUNTIME_PATH="${PULSE_RUNTIME_PATH:-${XDG_RUNTIME_DIR:-/tmp}/pulse}"
+ENV PULSE_SERVER="${PULSE_SERVER:-unix:${PULSE_RUNTIME_PATH:-${XDG_RUNTIME_DIR:-/tmp}/pulse}/native}"
+
+# dbus-daemon to the below address is required during startup
+ENV DBUS_SYSTEM_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR:-/tmp}/dbus-system-bus"
+
+USER 1000
+ENV SHELL=/bin/bash
+ENV USER=ubuntu
+ENV HOME=/home/ubuntu
+WORKDIR /home/ubuntu
+
+EXPOSE 8080
+
+ENTRYPOINT ["/usr/bin/supervisord"]
