@@ -25,8 +25,8 @@ RUN dnf update -y && \
 
 RUN dnf config-manager --set-enabled crb
 RUN dnf install -y \
-        https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm \
-        https://mirrors.rpmfusion.org/nonfree/el/rpmfusion-nonfree-release-$(rpm -E %rhel).noarch.rpm
+    https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm \
+    https://mirrors.rpmfusion.org/nonfree/el/rpmfusion-nonfree-release-$(rpm -E %rhel).noarch.rpm
 
 # Install GST-Python dependencies, Meson, and Ninja
 RUN dnf install --setopt=install_weak_deps=False -y \
@@ -40,15 +40,14 @@ RUN dnf install --setopt=install_weak_deps=False -y \
     rm -rf /var/cache/dnf /var/log/dnf* /var/log/yum* /tmp/* /var/tmp/*
 
 # Get GStream component
-COPY --from=gstreamer /opt/selkies-latest.tar.gz /tmp/selkies-latest.tar.gz
-RUN tar -xzvf /tmp/selkies-latest.tar.gz -C /opt && \
-    rm /tmp/selkies-latest.tar.gz
+COPY --from=gstreamer /opt/selkies-latest-static.tar.gz /tmp/selkies-latest.tar.gz
+RUN tar -xzvf /tmp/selkies-latest.tar.gz -C /opt && rm /tmp/selkies-latest.tar.gz
 
 # Get the Python component
 RUN SELKIES_VERSION="$(curl -fsSL "https://api.github.com/repos/selkies-project/selkies/releases/latest" | jq -r '.tag_name' | sed 's/[^0-9\.\-]*//g')" && \
-  cd /tmp && curl -O -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" \
-  && pip3 install --no-cache-dir --force-reinstall "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" "websockets<14.0" \
-  && rm -f "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl"
+    cd /tmp && curl -O -fsSL "https://github.com/selkies-project/selkies/releases/download/v${SELKIES_VERSION}/selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" \
+    && pip3 install --no-cache-dir --force-reinstall "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl" "websockets<14.0" \
+    && rm -f "selkies_gstreamer-${SELKIES_VERSION}-py3-none-any.whl"
 
 # COPY --from=selkies-py /opt/pypi/dist/*.whl /tmp/
 # RUN dnf install -y libxkbcommon-devel
@@ -94,29 +93,11 @@ COPY --from=selkies-web /usr/share/nginx/html /opt/gst-web
 # -----
 
 RUN dnf install -y \
-        gstreamer1 \
-        gstreamer1-devel \
-        gstreamer1-plugins-base \
-        gstreamer1-plugins-good \
-        gstreamer1-plugins-bad-free \
-        gstreamer1-plugins-ugly-free \
-        gstreamer1-plugins-base-devel \
-        libnice \
-        libnice-devel \
-        libnice-gstreamer1
-
-RUN dnf install -y \
     python3-gobject \
     python3-gobject-devel \
     gobject-introspection \
     gobject-introspection-devel \
-    opus \
-    libsrtp \
-    libX11 \
-    libXdamage \
-    libXfixes \
-    x264-libs \ 
-    xsel
+    libX11 
 
 RUN dnf install -y xorg-x11-server-Xvfb
 
@@ -132,9 +113,9 @@ RUN mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/nginx/conf
 RUN dnf install -y nginx httpd-tools nmap-ncat && dnf clean all
 RUN mkdir -p /etc/ssl/private \
     && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
-       -keyout /etc/ssl/private/ssl-cert-snakeoil.key \
-       -out /etc/ssl/certs/ssl-cert-snakeoil.pem \
-       -subj '/CN=localhost' \
+    -keyout /etc/ssl/private/ssl-cert-snakeoil.key \
+    -out /etc/ssl/certs/ssl-cert-snakeoil.pem \
+    -subj '/CN=localhost' \
     && chmod 644 /etc/ssl/certs/ssl-cert-snakeoil.pem \
     && chmod 640 /etc/ssl/private/ssl-cert-snakeoil.key \
     && chown ubuntu:ubuntu /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem || true
@@ -143,12 +124,12 @@ RUN mkdir -p /var/log/nginx && \
 
 # Install PipeWire and WirePlumber (available on Rocky 9)
 RUN dnf install -y \
-        pipewire \
-        pipewire-alsa \
-        pipewire-jack-audio-connection-kit \
-        pipewire-pulseaudio \
-        pipewire-utils \
-        wireplumber \
+    pipewire \
+    pipewire-alsa \
+    pipewire-jack-audio-connection-kit \
+    pipewire-pulseaudio \
+    pipewire-utils \
+    wireplumber \
     && dnf clean all && rm -rf /var/cache/dnf/* /var/log/* /tmp/* /var/tmp/*
 
 # DBUS
@@ -158,15 +139,12 @@ RUN dnf install -y --allowerasing \
 # dbus-daemon to the below address is required during startup
 ENV DBUS_SYSTEM_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR:-/tmp}/dbus-system-bus"
 
-
 # system req
 RUN dnf install -y xclip xsel && dnf clean all
-
 RUN dnf install -y \
     @xfce \
     xfce4-session \
     && dnf clean all
-
 
 # Ngix setup
 RUN (sed -i -e 's/\/var\/log\/nginx\/access\.log/\/dev\/stdout/g' -e 's/\/var\/log\/nginx\/error\.log/\/dev\/stderr/g' /etc/nginx/nginx.conf || true) \
@@ -181,7 +159,6 @@ RUN dnf install -y procps-ng && dnf clean all
 RUN dnf install -y supervisor
 COPY supervisord.conf /etc/supervisord.conf
 RUN chmod -f 755 /etc/supervisord.conf
-
 
 
 ENV XDG_RUNTIME_DIR=/tmp/runtime-user
